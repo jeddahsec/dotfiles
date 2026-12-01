@@ -26,7 +26,9 @@ done
 export ZSH="$HOME/.oh-my-zsh"
 
 # Set to "" to let Starship control the prompt, or "robbyrussell" to use default
-ZSH_THEME="robbyrussell" 
+# ZSH_THEME="robbyrussell" 
+ZSH_THEME="archcraft" 
+
 plugins=(git)
 
 source "$ZSH/oh-my-zsh.sh"
