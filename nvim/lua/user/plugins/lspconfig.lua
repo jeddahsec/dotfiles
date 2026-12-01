@@ -14,7 +14,7 @@ return {
       capabilities = cmp_nvim_lsp.default_capabilities(capabilities)
     end
 
-    local servers = { 'intelephense', 'phpactor', 'pyright', 'tailwindcss', 'html', 'emmet_ls', }
+    local servers = { 'intelephense', 'phpactor', 'pyright', 'tailwindcss', 'html', 'vtsls', }
     for _, server in ipairs(servers) do
       vim.lsp.config(server, { capabilities = capabilities })
       vim.lsp.enable(server)

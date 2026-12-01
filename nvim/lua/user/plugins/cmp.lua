@@ -10,6 +10,7 @@ return {
     'hrsh7th/cmp-path',
     -- 'hrsh7th/cmp-copilot',
     'L3MON4D3/LuaSnip',
+    'rafamadriz/friendly-snippets', -- حزمة القوالب الجاهزة (JS, TS, React, وغيرها)
     'saadparwaiz1/cmp_luasnip',
     'onsails/lspkind-nvim',
   },
@@ -18,7 +19,10 @@ return {
     local luasnip = require('luasnip')
     local lspkind = require('lspkind')
 
-    require('luasnip/loaders/from_snipmate').lazy_load()
+    -- تحميل قوالب friendly-snippets (بصيغة VS Code)
+    require('luasnip.loaders.from_vscode').lazy_load()
+    -- اختياري: أبقِ هذا فقط إذا كان لديك مجلد مقتطفات snipmate خاص بك
+    -- require('luasnip.loaders.from_snipmate').lazy_load()
 
     local has_words_before = function()
       local line, col = unpack(vim.api.nvim_win_get_cursor(0))
@@ -65,22 +69,17 @@ return {
         fields = { "kind", "abbr", "menu" },
         format = lspkind.cmp_format({
           mode = 'symbol',
-          -- See: https://www.reddit.com/r/neovim/comments/103zetf/how_can_i_get_a_vscodelike_tailwind_css/
           before = function(entry, vim_item)
-            -- Replace the 'menu' field with the kind and source
-            -- vim_item.menu = '  ' .. vim_item.kind .. ' (' .. (source_map[entry.source.name] or entry.source.name) .. ')'
             vim_item.menu = '  ' .. vim_item.kind
-            -- vim_item.menu_hl_group = 'SpecialComment'
-
             vim_item.abbr = ltrim(vim_item.abbr)
 
             if vim_item.kind == 'Color' and entry.completion_item.documentation then
               local _, _, r, g, b = string.find(entry.completion_item.documentation, '^rgb%((%d+), (%d+), (%d+)')
               if r then
-                local color = string.format('%02x', r) .. string.format('%02x', g) ..string.format('%02x', b)
+                local color = string.format('%02x', r) .. string.format('%02x', g) .. string.format('%02x', b)
                 local group = 'Tw_' .. color
                 if vim.fn.hlID(group) < 1 then
-                  vim.api.nvim_set_hl(0, group, {fg = '#' .. color})
+                  vim.api.nvim_set_hl(0, group, { fg = '#' .. color })
                 end
                 vim_item.kind_hl_group = group
                 return vim_item
@@ -100,8 +99,8 @@ return {
 
           if cmp.visible() then
             cmp.select_next_item()
-          elseif luasnip.locally_jumpable(1) then
-            luasnip.jump(1)
+          elseif luasnip.expand_or_jumpable() then
+            luasnip.expand_or_jump()
           elseif has_words_before() then
             cmp.complete()
           else
@@ -122,20 +121,19 @@ return {
             fallback()
           end
         end, { "i", "s" }),
-        -- ['<CR>'] = cmp.mapping(function (fallback)
-        --   if cmp.visible() then
-        --     if luasnip.expandable() then
-        --       luasnip.expand()
-        --     else
-        --       cmp.confirm({
-        --         select = true,
-        --       })
-        --     end
-        --   else
-        --     fallback()
-        --   end
-        -- end),
-        ['<CR>'] = cmp.mapping.confirm({ select = false }),
+        ['<CR>'] = cmp.mapping(function(fallback)
+          if cmp.visible() then
+            if luasnip.expandable() then
+              luasnip.expand()
+            else
+              cmp.confirm({
+                select = false,
+              })
+            end
+          else
+            fallback()
+          end
+        end, { "i", "s" }),
       },
       sources = {
         { name = 'nvim_lsp' },
@@ -149,13 +147,5 @@ return {
         -- ghost_text = true,
       },
     })
-
-    -- cmp.setup.filetype("sql", {
-    --   sources = cmp.config.sources({
-    --     { name = 'vim-dadbod-completion' },
-    --   }, {
-    --     { name = 'buffer' },
-    --   })
-    -- })
   end,
 }
