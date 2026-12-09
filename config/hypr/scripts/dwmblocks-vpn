@@ -1,0 +1,103 @@
+#!/bin/sh
+
+TARGET_FILE="${TARGET_FILE:-$HOME/.target}"
+
+# Waybar/Hyprland do not source shell rc files; keep a sane PATH.
+export PATH="$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f "$0")")" && pwd)"
+CONFIG_DIR="$(dirname -- "$SCRIPT_DIR")"
+ROFI_THEME="${ROFI_THEME:-$CONFIG_DIR/rofi/target.rasi}"
+ICON_VPN=""
+ICON_OFFLINE=""
+
+# ── Get the VPN interface IP (tun/tap/WireGuard) ──────────────────────
+vpn_ip=$(ip -o -4 addr show 2>/dev/null | awk '
+    $2 ~ /^(tun|tap|wg|vpn)/ { split($4, a, "/"); print a[1]; exit }
+')
+
+# ── Target picker (rofi first, then dwm/Wayland fallbacks) ────────────
+pick_target() {
+    if command -v rofi >/dev/null 2>&1; then
+        rofi -dmenu -i -theme "$ROFI_THEME" -p 'Set target:' < /dev/null
+    elif command -v dmenu >/dev/null 2>&1; then
+        dmenu -p 'Target:' < /dev/null
+    elif command -v wofi >/dev/null 2>&1; then
+        wofi --dmenu -p 'Set target:' < /dev/null
+    elif command -v fuzzel >/dev/null 2>&1; then
+        fuzzel --dmenu -p 'Set target:' < /dev/null
+    else
+        notify-send 'dwmblocks-vpn' 'No menu found (rofi/dmenu/wofi/fuzzel)' 2>/dev/null
+        return 0
+    fi
+}
+
+refresh_bar() {
+    pkill -RTMIN+7 waybar 2>/dev/null
+    pkill -RTMIN+16 dwmblocks 2>/dev/null
+}
+
+# ── Commands: set / clear target ──────────────────────────────────────
+case "${1:-}" in
+    ip)
+        printf '%s' "$vpn_ip"
+        exit 0
+        ;;
+    icon)
+        if [ -n "$vpn_ip" ]; then printf '%s' "$ICON_VPN"; else printf '%s' "$ICON_OFFLINE"; fi
+        exit 0
+        ;;
+    set)
+        if [ -n "${2:-}" ]; then
+            printf '%s\n' "$2" > "$TARGET_FILE"
+        else
+            _t=$(pick_target) || exit 0
+            [ -n "$_t" ] && printf '%s\n' "$_t" > "$TARGET_FILE"
+        fi
+        refresh_bar
+        exit 0
+        ;;
+    clear)
+        rm -f "$TARGET_FILE"
+        refresh_bar
+        exit 0
+        ;;
+esac
+
+# ── Main bar output ───────────────────────────────────────────────────
+if [ -n "$vpn_ip" ]; then
+    printf '%s %s\n' "$ICON_VPN" "$vpn_ip"
+else
+    printf '%s Offline\n' "$ICON_OFFLINE"
+fi
+
+# ── Click handlers ────────────────────────────────────────────────────
+case "${BLOCK_BUTTON:-}" in
+    1)
+        # Left click: info terminal
+        setsid -f "${TERMINAL:-st}" -e sh -c "
+            echo '=== tun0 ==='
+            ip addr show tun0 2>/dev/null || echo 'No tun0'
+            echo
+            echo '=== Target ==='
+            cat '$TARGET_FILE' 2>/dev/null || echo 'None'
+            echo
+            echo 'Press any key...'
+            read -n1
+        " >/dev/null 2>&1
+        ;;
+    2)
+        # Middle click: set target via dmenu (or a Wayland launcher)
+        _t=$(pick_target) || exit 0
+        [ -n "$_t" ] && printf '%s\n' "$_t" > "$TARGET_FILE"
+        refresh_bar
+        ;;
+    3)
+        # Right click: notification
+        target=$(cat "$TARGET_FILE" 2>/dev/null)
+        notify-send -t 4000 "VPN & Target" "VPN: ${vpn_ip:-Offline}\nTarget: ${target:-None}"
+        ;;
+    6)
+        # Shift + left click: edit script
+        setsid -f "${TERMINAL:-st}" -e "${EDITOR:-nvim}" "$0" >/dev/null 2>&1
+        ;;
+esac

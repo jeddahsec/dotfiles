@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+## Set the wallpaper with swaybg --------------------------------
+
+DIR="$HOME/.config/hyprcat"
+
+# Use the given image, or the one currently recorded in hyprpaper.conf
+wallpaper="${1:-}"
+if [[ -z "$wallpaper" ]]; then
+	wallpaper="$(sed -n 's/^\$wallpaper[[:space:]]*=[[:space:]]*//p' "$DIR/hyprpaper.conf" | head -n 1)"
+fi
+wallpaper="${wallpaper/#\~/$HOME}"
+wallpaper="${wallpaper/\$HOME/$HOME}"
+
+if [[ ! -f "$wallpaper" ]]; then
+	echo "wallpaper: no such image: $wallpaper" >&2
+	exit 1
+fi
+
+# Replace any running swaybg so theme changes take effect immediately
+pkill -TERM -x swaybg 2>/dev/null || true
+for _ in {1..20}; do
+	pgrep -x swaybg >/dev/null || break
+	sleep 0.1
+done
+
+exec swaybg -i "$wallpaper" -m fill

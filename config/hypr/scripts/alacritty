@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+
+## Copyright (C) 2020-2026 Aditya Shakya <adi1090x@gmail.com>
+##
+## Alacritty ------------------------------------------------
+
+# Directory
+DIR="$HOME/.config/hypr"
+CONFIG="$DIR/alacritty/alacritty.toml"
+
+# Virtual machine workarounds (VMware, QEMU, VirtualBox, etc.)
+cmd=(alacritty)
+virt="$(systemd-detect-virt 2>/dev/null || true)"
+if [[ -n "$virt" && "$virt" != "none" ]]; then
+    cmd=(env LIBGL_ALWAYS_SOFTWARE=1 alacritty)
+fi
+
+if [[ "$1" == '-f' ]]; then
+	"${cmd[@]}" \
+		--class 'alacritty-float,alacritty-float' \
+		--config-file "$CONFIG"
+elif [[ "$1" == '-F' ]]; then
+	"${cmd[@]}" \
+		--class 'alacritty-fullscreen,alacritty-fullscreen' \
+		--config-file "$CONFIG" \
+		-o window.startup_mode="'Fullscreen'" \
+		window.padding.x=30 window.padding.y=30 \
+		window.opacity=0.95 \
+		font.size=14
+else
+	"${cmd[@]}" --config-file "$CONFIG" ${@}
+fi

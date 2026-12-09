@@ -1,0 +1,381 @@
+#!/usr/bin/env bash
+# target-vpn — Waybar adapter for target and VPN indicators
+# Delegates state to dwmblocks-target / dwmblocks-vpn so there is one source
+# of truth for both the DWM bar and the Hyprland/Waybar bar.
+set -euo pipefail
+
+# Waybar/Hyprland-launched processes do not source ~/.zshrc, so keep this
+# helper self-contained and able to find its own tools.
+export PATH="$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
+
+DIR="$(cd -- "$(dirname -- "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+CONFIG_DIR="$(dirname -- "$DIR")"
+VPN_SCRIPT="$DIR/dwmblocks-vpn"
+TARGET_SCRIPT="$DIR/dwmblocks-target"
+VPN_MENU="$DIR/rofi_vpn"
+NETWORK_MENU="$DIR/rofi_network"
+TARGET_FILE="${TARGET_FILE:-$HOME/.target}"
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
+export TARGET_FILE
+
+ROFI_THEME="${ROFI_THEME:-$CONFIG_DIR/rofi/target.rasi}"
+VPN_MENU_THEME="${VPN_MENU_THEME:-$CONFIG_DIR/rofi/networkmenu.rasi}"
+
+ICON_TARGET="󰩷"
+ICON_VPN=""
+ICON_OFFLINE=""
+
+# Waybar renders only the icon in the theme color; the status text keeps the
+# normal foreground color. Read the colors from waybar/colors.css so the
+# module follows the same palette as the rest of the bar.
+WAYBAR_COLORS="$CONFIG_DIR/waybar/colors.css"
+icon_color() {
+    local name="$1" fallback="$2" color=""
+    if [[ -r "$WAYBAR_COLORS" ]]; then
+        color="$(awk -v name="$name" '$1 == "@define-color" && $2 == name {
+            gsub(/;/, "", $3); print $3; exit
+        }' "$WAYBAR_COLORS")"
+    fi
+    printf '%s' "${color:-$fallback}"
+}
+COLOR_TARGET="$(icon_color green '#74dd91')"
+COLOR_VPN="$(icon_color red '#db86ba')"
+
+colored_icon() {
+    printf "<span foreground='%s'>%s</span>" "$1" "$2"
+}
+
+trim() {
+    local s=$1
+    s="${s#"${s%%[![:space:]]*}"}"
+    s="${s%"${s##*[![:space:]]}"}"
+    printf '%s' "$s"
+}
+
+json_escape() {
+    local s=$1
+    s=${s//\\/\\\\}
+    s=${s//\"/\\\"}
+    s=${s//$'\n'/\\n}
+    s=${s//$'\r'/\\r}
+    s=${s//$'\t'/\\t}
+    printf '%s' "$s"
+}
+
+refresh_waybar() {
+    pkill -RTMIN+7 waybar 2>/dev/null || true
+}
+
+# ── VPN detection ──────────────────────────────────────────────────────
+# Prefer the NetworkManager profile name, then fall back to a tunnel
+# interface for VPNs that are started outside NetworkManager.
+vpn_nm_name() {
+    command -v nmcli >/dev/null 2>&1 || return 0
+    nmcli -t -f TYPE,NAME connection show --active 2>/dev/null |
+        awk -F: '($1 == "vpn" || $1 == "wireguard") {
+            sub(/^[^:]*:/, "");
+            gsub(/\\:/, ":");
+            print;
+            exit
+        }' || true
+}
+
+vpn_iface() {
+    ip -o -4 addr show 2>/dev/null |
+        awk '$2 ~ /^(tun|tap|wg|vpn)/ { print $2; exit }' || true
+}
+
+vpn_ip() {
+    local iface
+    iface="$(vpn_iface)"
+    [[ -n "$iface" ]] || return 0
+    ip -o -4 addr show dev "$iface" 2>/dev/null |
+        awk '{ split($4, a, "/"); print a[1]; exit }' || true
+}
+
+vpn_is_online() {
+    [[ -n "$(vpn_nm_name)" || -n "$(vpn_iface)" ]]
+}
+
+read_target() {
+    "$TARGET_SCRIPT" raw 2>/dev/null || true
+}
+
+target_text() {
+    trim "$("$TARGET_SCRIPT" 2>/dev/null || true)"
+}
+
+# ── Waybar JSON ────────────────────────────────────────────────────────
+target_status() {
+    local target text class tooltip
+
+    target="$(read_target)"
+    if [[ -n "$target" ]]; then
+        text="$(target_text)"
+        [[ -n "$text" ]] || text="$target"
+        text="$ICON_TARGET $text"
+        class="target-set"
+        tooltip="$(printf 'Target: %s\n\nLeft-click: change target\nRight-click: clear target' "$target")"
+    else
+        text="$ICON_TARGET No target"
+        class="target-empty"
+        tooltip="$(printf 'No target set\n\nLeft-click: set a target')"
+    fi
+
+    printf '{"text":"%s","tooltip":"%s","class":"%s"}\n' \
+        "$(json_escape "$text")" \
+        "$(json_escape "$tooltip")" \
+        "$class"
+}
+
+vpn_status() {
+    local name iface ip text class tooltip
+
+    name="$(vpn_nm_name)"
+    iface="$(vpn_iface)"
+    ip="$(vpn_ip)"
+
+    if [[ -n "$name" || -n "$iface" ]]; then
+        text="$ICON_VPN ${name:-$iface}"
+        class="vpn-online"
+    else
+        text="$ICON_OFFLINE VPN Off"
+        class="vpn-offline"
+    fi
+
+    tooltip="$(printf 'VPN: %s\nInterface: %s\nIP: %s\n\nLeft-click: connect/disconnect\nRight-click: network menu' \
+        "${name:-Offline}" \
+        "${iface:-None}" \
+        "${ip:-None}")"
+
+    printf '{"text":"%s","tooltip":"%s","class":"%s"}\n' \
+        "$(json_escape "$text")" \
+        "$(json_escape "$tooltip")" \
+        "$class"
+}
+
+# Plain-text variants for bars that cannot parse Waybar JSON (Polybar, etc.)
+target_plain() {
+    local target text
+
+    target="$(read_target)"
+    if [[ -n "$target" ]]; then
+        text="$(target_text)"
+        [[ -n "$text" ]] || text="$target"
+        text="$ICON_TARGET $text"
+    else
+        text="$ICON_TARGET No target"
+    fi
+
+    printf '%s\n' "$text"
+}
+
+vpn_plain() {
+    local name iface
+
+    name="$(vpn_nm_name)"
+    iface="$(vpn_iface)"
+    if [[ -n "$name" || -n "$iface" ]]; then
+        printf '%s %s\n' "$ICON_VPN" "${name:-$iface}"
+    else
+        printf '%s VPN Off\n' "$ICON_OFFLINE"
+    fi
+}
+
+# Kept for compatibility with older Waybar configs that used one combined
+# module. The current config uses target-status and vpn-status separately.
+status() {
+    local ip target detail class text tooltip
+
+    ip="$(vpn_ip)"
+    target="$(read_target)"
+
+    if [[ -n "$target" ]]; then
+        detail="$(target_text)"
+        [[ -n "$detail" ]] || detail="$target"
+        class="target-set"
+    elif [[ -n "$ip" ]]; then
+        detail="$ip"
+        class="vpn-online"
+    else
+        detail="Offline"
+        class="vpn-offline"
+    fi
+
+    if vpn_is_online; then
+        text="$ICON_VPN $detail"
+    else
+        text="$ICON_OFFLINE $detail"
+    fi
+
+    tooltip="$(printf 'VPN: %s\nTarget: %s' "${ip:-Offline}" "${target:-None}")"
+
+    printf '{"text":"%s","tooltip":"%s","class":"%s"}\n' \
+        "$(json_escape "$text")" \
+        "$(json_escape "$tooltip")" \
+        "$class"
+}
+
+# ── Split modules (icon + label), same layout as network / network#2 ──
+emit_json() {
+    printf '{"text":"%s","tooltip":"%s","class":"%s"}\n' \
+        "$(json_escape "$1")" "$(json_escape "$2")" "$3"
+}
+
+vpn_icon() {
+    if vpn_is_online; then
+        emit_json "$(colored_icon "$COLOR_VPN" "$ICON_VPN")" "VPN connected" "vpn-online"
+    else
+        emit_json "$(colored_icon "$COLOR_VPN" "$ICON_OFFLINE")" "VPN off" "vpn-offline"
+    fi
+}
+
+vpn_label() {
+    local name iface ip class tooltip
+    name="$(vpn_nm_name)"
+    iface="$(vpn_iface)"
+    ip="$(vpn_ip)"
+    class="vpn-offline"
+    [[ -n "$name" || -n "$iface" ]] && class="vpn-online"
+
+    tooltip="$(printf 'VPN: %s\nInterface: %s\nIP: %s\n\nLeft-click: connect/disconnect\nRight-click: network menu' \
+        "${name:-Offline}" "${iface:-None}" "${ip:-None}")"
+
+    name="${name:-$iface}"
+    emit_json "${name:-VPN Off}" "$tooltip" "$class"
+}
+
+target_icon() {
+    local class="target-empty"
+    [[ -n "$(read_target)" ]] && class="target-set"
+    emit_json "$(colored_icon "$COLOR_TARGET" "$ICON_TARGET")" "Target" "$class"
+}
+
+target_label() {
+    local target text
+    target="$(read_target)"
+    if [[ -n "$target" ]]; then
+        text="$(target_text)"
+        emit_json "${text:-$target}" \
+            "$(printf 'Target: %s\n\nLeft-click: change target\nRight-click: clear target' "$target")" \
+            "target-set"
+    else
+        emit_json "No target" "Left-click: set a target" "target-empty"
+    fi
+}
+
+# ── Terminal helpers ───────────────────────────────────────────────────
+find_terminal() {
+    local -a candidates=()
+    [[ -n "${TERMINAL:-}" ]] && candidates+=("$TERMINAL")
+    candidates+=(kitty foot alacritty)
+
+    local spec bin
+    for spec in "${candidates[@]}"; do
+        [[ -n "$spec" ]] || continue
+        bin="${spec%% *}"
+        if command -v "$bin" >/dev/null 2>&1; then
+            printf '%s' "$spec"
+            return 0
+        fi
+    done
+    return 1
+}
+
+spawn_terminal() {
+    local spec=$1
+    shift
+    local -a term_cmd=()
+    read -r -a term_cmd <<< "$spec"
+    case "$(basename "${term_cmd[0]}")" in
+        foot) setsid -f "${term_cmd[@]}" "$@" >/dev/null 2>&1 ;;
+        *)    setsid -f "${term_cmd[@]}" -e "$@" >/dev/null 2>&1 ;;
+    esac
+}
+
+with_terminal() {
+    local term
+    if ! term="$(find_terminal)"; then
+        notify-send 'target-vpn' 'No terminal found (set $TERMINAL or install kitty/foot/alacritty)' 2>/dev/null || true
+        return 1
+    fi
+    spawn_terminal "$term" "$@"
+}
+
+# ── Commands ───────────────────────────────────────────────────────────
+info() {
+    with_terminal bash -c '
+        echo "=== VPN ==="
+        nmcli -t -f NAME,TYPE,ACTIVE connection show --active 2>/dev/null || true
+        ip -br addr show 2>/dev/null | grep -E "^(tun|tap|wg|vpn)" || true
+        echo
+        echo "=== Target ($1) ==="
+        cat "$1" 2>/dev/null || echo "None"
+        echo
+        read -r -p "Press Enter to close..." _
+    ' target-vpn "$TARGET_FILE"
+}
+
+notify() {
+    local name iface ip target
+    name="$(vpn_nm_name)"
+    iface="$(vpn_iface)"
+    ip="$(vpn_ip)"
+    target="$(read_target)"
+
+    notify-send -t 4000 'VPN & Target' "$(printf 'VPN: %s\nInterface: %s\nIP: %s\nTarget: %s' \
+        "${name:-Offline}" \
+        "${iface:-None}" \
+        "${ip:-None}" \
+        "${target:-None}")"
+}
+
+edit() {
+    local -a editor_cmd=()
+    read -r -a editor_cmd <<< "${EDITOR:-nvim}"
+    with_terminal "${editor_cmd[@]}" "$SCRIPT_PATH"
+}
+
+vpn_menu() {
+    if [[ -x "$VPN_MENU" ]]; then
+        "$VPN_MENU"
+    else
+        notify-send 'target-vpn' 'VPN menu not found' 2>/dev/null || true
+    fi
+}
+
+network_menu() {
+    if [[ -x "$NETWORK_MENU" ]]; then
+        "$NETWORK_MENU"
+    else
+        notify-send 'target-vpn' 'Network menu not found' 2>/dev/null || true
+    fi
+}
+
+case "${1:-status}" in
+    status)         status ;;
+    target-status)  target_status ;;
+    vpn-status)     vpn_status ;;
+    target-text)    target_plain ;;
+    vpn-text)       vpn_plain ;;
+    set)
+        shift
+        "$TARGET_SCRIPT" set "$@"
+        ;;
+    clear)
+        "$TARGET_SCRIPT" clear
+        ;;
+    vpn-menu)
+        vpn_menu
+        ;;
+    network-menu)
+        network_menu
+        ;;
+    info)           info ;;
+    notify)         notify ;;
+    edit)           edit ;;
+    *)
+        printf 'Usage: %s {status|target-status|vpn-status|target-text|vpn-text|set [target]|clear|vpn-menu|network-menu|info|notify|edit}\n' "${0##*/}" >&2
+        exit 2
+        ;;
+esac

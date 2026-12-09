@@ -6,12 +6,12 @@ TERM = "xterm-256color"
 
 [font]
 # The normal (roman) font style.
-normal = { family = "JetBrainsMono Nerd Font Mono", style = "Regular" }
+normal = { family = "JetBrainsMono Nerd Font", style = "Regular" }
 # You can also specify bold, italic, etc. if needed
-bold = { family = "JetBrainsMono Nerd Font Mono", style = "Bold" }
-italic = { family = "JetBrainsMono Nerd Font Mono", style = "Italic" }
-bold_italic = { family = "JetBrainsMono Nerd Font Mono", style = "Bold Italic" }
-size = 28.0
+bold = { family = "JetBrainsMono Nerd Font", style = "Bold" }
+italic = { family = "JetBrainsMono Nerd Font", style = "Italic" }
+bold_italic = { family = "JetBrainsMono Nerd Font", style = "Bold Italic" }
+size = 22.0
 
 # Expands the overall line height space
 offset = { x = 0, y = 30 }
@@ -108,7 +108,7 @@ history = 5000
 
 [window]
 dynamic_padding = false
-opacity = 0.80
+# opacity = 0.95
 title = "Alacritty"
 
 [window.class]
@@ -116,8 +116,8 @@ general = "Alacritty"
 instance = "Alacritty"
 
 [window.padding]
-x = 6
-y = 6
+x = 15
+y = 15
 
 [[keyboard.bindings]]
 key = "Return"

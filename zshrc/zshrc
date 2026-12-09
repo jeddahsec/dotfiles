@@ -203,7 +203,7 @@ function extractPorts(){
 }
 
 # Jeddahsec - Workspace Setup
-function mkws(){
+function mkt(){
 	local dir="${1:-.}"
 	local green=$'\e[1;32m' cyan=$'\e[1;36m' reset=$'\e[0m'
 
@@ -218,3 +218,7 @@ function mkws(){
 	echo "${green}[+]${reset} Jeddahsec workspace ready: ${cyan}$PWD${reset}"
 	echo "    nmap  script  privileges  filetransfer  content"
 }
+
+if [[ $EUID -eq 0 ]]; then
+  PROMPT="%{$fg_bold[red]%}root %{$reset_color%}${PROMPT}"
+fi

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# vpn-switch {menu|off}
+theme="$HOME/.config/hypr/rofi/networkmenu.rasi"
+
+msg() { notify-send 'VPN' "$1" 2>/dev/null || true; }
+
+list() {  # $1: --active or empty
+    nmcli -t -f TYPE,NAME connection show ${1:-} |
+        awk -F: '$1=="vpn" || $1=="wireguard" {sub(/^[^:]*:/,""); gsub(/\\:/,":"); print}'
+}
+
+disconnect() {
+    list --active | while IFS= read -r c; do
+        nmcli connection down id "$c" >/dev/null && msg "Disconnected: $c"
+    done
+}
+
+case "${1:-menu}" in
+    menu)
+        args=(-dmenu -i -p VPN)
+        [[ -r "$theme" ]] && args+=(-theme "$theme")
+        choice="$(list | rofi "${args[@]}")" || exit 0
+        [[ -n "$choice" ]] || exit 0
+        disconnect
+        msg "Connecting: $choice"
+        if err="$(nmcli connection up id "$choice" 2>&1)"; then
+            msg "Connected: $choice"
+        else
+            msg "Failed: $err"
+        fi
+        ;;
+    off) disconnect ;;
+    *) echo "Usage: vpn-switch {menu|off}" >&2; exit 2 ;;
+esac
+
+pkill -RTMIN+7 waybar || true

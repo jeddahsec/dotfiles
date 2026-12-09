@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+
+## Copyright (C) 2020-2026 Aditya Shakya <adi1090x@gmail.com>
+##
+## Alacritty ------------------------------------------------
+
+# Directory
+DIR="$HOME/.config/hyprcat"
+CONFIG="$DIR/alacritty/alacritty.toml"
+
+# VM GPU workarounds (software rendering for broken EGL/GL in VMs)
+cmd=(alacritty)
+case "$(systemd-detect-virt 2>/dev/null || true)" in
+    oracle|vmware|kvm|qemu|microsoft|xen|bochs|uml|parallels|bhyve)
+        cmd=(env LIBGL_ALWAYS_SOFTWARE=1 alacritty)
+        ;;
+esac
+
+if [[ "$1" == '-f' ]]; then
+	"${cmd[@]}" \
+		--class 'alacritty-float,alacritty-float' \
+		--config-file "$CONFIG"
+elif [[ "$1" == '-F' ]]; then
+	"${cmd[@]}" \
+		--class 'alacritty-fullscreen,alacritty-fullscreen' \
+		--config-file "$CONFIG" \
+		-o window.startup_mode="'Fullscreen'" \
+		window.padding.x=30 window.padding.y=30 \
+		window.opacity=0.95 \
+		font.size=14
+else
+	"${cmd[@]}" --config-file "$CONFIG" ${@}
+fi

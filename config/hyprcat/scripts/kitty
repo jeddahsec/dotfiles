@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+
+## Copyright (C) 2020-2026 Aditya Shakya <adi1090x@gmail.com>
+##
+## Kitty ----------------------------------------------------
+
+# Directory
+DIR="$HOME/.config/hyprcat"
+CONFIG="$DIR/kitty/kitty.conf"
+
+# VM GPU workarounds (software rendering for broken EGL/GL in VMs)
+cmd=(kitty)
+case "$(systemd-detect-virt 2>/dev/null || true)" in
+    oracle|vmware|kvm|qemu|microsoft|xen|bochs|uml|parallels|bhyve)
+        cmd=(env LIBGL_ALWAYS_SOFTWARE=1 kitty)
+        ;;
+esac
+
+if [[ "$1" == '-f' ]]; then
+	"${cmd[@]}" \
+		--class 'kitty-float' \
+		--config "$CONFIG"
+elif [[ "$1" == '-F' ]]; then
+	"${cmd[@]}" \
+		--class 'kitty-fullscreen' \
+		--config "$CONFIG" \
+		--start-as fullscreen \
+		--override 'window_padding_width=30' \
+		--override 'font_size=14' \
+		--override 'background_opacity=0.95'
+else
+	"${cmd[@]}" --config "$CONFIG" ${@}
+fi

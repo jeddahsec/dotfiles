@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# rofi_vpn — connect, disconnect, add and edit NetworkManager VPN profiles
+# from a rofi menu. Safe to bind to a Waybar click or a Hyprland keybind.
+set -euo pipefail
+
+export PATH="$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
+
+DIR="$(cd -- "$(dirname -- "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+CONFIG_DIR="$(dirname -- "$DIR")"
+ROFI_THEME="${VPN_MENU_THEME:-$CONFIG_DIR/rofi/networkmenu.rasi}"
+NETWORK_MENU="$DIR/rofi_network"
+
+refresh_waybar() {
+    pkill -RTMIN+7 waybar 2>/dev/null || true
+}
+
+notify() {
+    local title=$1 body=$2
+    notify-send -a 'VPN' -t 4000 "$title" "$body" 2>/dev/null || true
+}
+
+choose_index() {
+    local prompt=$1
+    shift
+    local -a items=("$@")
+
+    if command -v rofi >/dev/null 2>&1; then
+        printf '%s\n' "${items[@]}" |
+            rofi -dmenu -i -no-custom -format i -theme "$ROFI_THEME" -p "$prompt"
+        return
+    fi
+
+    local choice idx
+    if command -v wofi >/dev/null 2>&1; then
+        choice="$(printf '%s\n' "${items[@]}" | wofi --dmenu --prompt "$prompt")" || return 1
+    elif command -v fuzzel >/dev/null 2>&1; then
+        choice="$(printf '%s\n' "${items[@]}" | fuzzel --dmenu --prompt "$prompt")" || return 1
+    else
+        notify 'VPN' 'No menu found (install rofi, wofi or fuzzel)'
+        return 1
+    fi
+
+    for idx in "${!items[@]}"; do
+        if [[ "${items[$idx]}" == "$choice" ]]; then
+            printf '%s' "$idx"
+            return 0
+        fi
+    done
+    return 1
+}
+
+launch_editor() {
+    if command -v nm-connection-editor >/dev/null 2>&1; then
+        setsid -f nm-connection-editor >/dev/null 2>&1 || true
+    elif command -v nmtui >/dev/null 2>&1 && command -v "${TERMINAL:-kitty}" >/dev/null 2>&1; then
+        setsid -f "${TERMINAL:-kitty}" -e nmtui >/dev/null 2>&1 || true
+    else
+        notify 'VPN' 'Install nm-connection-editor or nmtui to add VPN profiles'
+    fi
+}
+
+switch_vpn() {
+    local action=$1 name=$2 uuid=$3 output
+
+    if [[ "$action" == 'up' ]]; then
+        if output="$(nmcli connection up uuid "$uuid" 2>&1)"; then
+            notify 'VPN connected' "$name"
+        else
+            notify 'VPN connection failed' "$name"$'\n\n'"$output"
+        fi
+    else
+        if output="$(nmcli connection down uuid "$uuid" 2>&1)"; then
+            notify 'VPN disconnected' "$name"
+        else
+            notify 'VPN disconnect failed' "$name"$'\n\n'"$output"
+        fi
+    fi
+    refresh_waybar
+}
+
+if ! command -v nmcli >/dev/null 2>&1; then
+    notify 'VPN' 'nmcli is not installed'
+    exit 1
+fi
+
+labels=()
+actions=()
+names=()
+uuids=()
+
+while IFS=: read -r name type uuid active; do
+    case "$type" in
+        vpn|wireguard) ;;
+        *) continue ;;
+    esac
+
+    if [[ "$active" == 'yes' ]]; then
+        labels+=("Disconnect  $name")
+        actions+=('down')
+    else
+        labels+=("Connect     $name")
+        actions+=('up')
+    fi
+    names+=("$name")
+    uuids+=("$uuid")
+done < <(nmcli -t -f NAME,TYPE,UUID,ACTIVE connection show 2>/dev/null || true)
+
+labels+=("Add or edit VPN connections...")
+actions+=('edit')
+
+labels+=("Open full network menu...")
+actions+=('network')
+
+labels+=("Cancel")
+actions+=('cancel')
+
+choice="$(choose_index 'VPN' "${labels[@]}")" || exit 0
+[[ -n "$choice" ]] || exit 0
+
+action="${actions[$choice]}"
+case "$action" in
+    up|down)
+        switch_vpn "$action" "${names[$choice]}" "${uuids[$choice]}"
+        ;;
+    edit)
+        launch_editor
+        ;;
+    network)
+        [[ -x "$NETWORK_MENU" ]] && "$NETWORK_MENU"
+        ;;
+    cancel)
+        exit 0
+        ;;
+esac
